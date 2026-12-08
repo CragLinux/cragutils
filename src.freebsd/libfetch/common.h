@@ -118,6 +118,15 @@ int		 fetch_bind(int, int, const char *);
 conn_t		*fetch_connect(const char *, int, int, int);
 conn_t		*fetch_reopen(int);
 conn_t		*fetch_ref(conn_t *);
+/*
+ * Drop a connection's reference count.
+ */
+static inline conn_t *
+fetch_deref(conn_t *conn)
+{
+	--conn->ref;
+	return (conn);
+}
 #ifdef WITH_SSL
 int		 fetch_ssl_cb_verify_crt(int, X509_STORE_CTX*);
 extern SSL_CTX	*fetch_sandbox_ssl_ctx;
