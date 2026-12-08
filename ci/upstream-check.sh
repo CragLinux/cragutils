@@ -136,7 +136,7 @@ ensure_freebsd_cache() {
             printf 'warning: freebsd-src clone failed\n' >&2
             return 1
         fi
-    elif ! git -C "$cache_dir" fetch --filter=blob:none origin main >&2; then
+    elif ! git -C "$cache_dir" fetch --filter=blob:none origin main:main >&2; then
         printf 'warning: freebsd-src fetch failed\n' >&2
         return 1
     fi
