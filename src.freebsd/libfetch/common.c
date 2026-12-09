@@ -33,8 +33,8 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/uio.h>
-
 #include <netinet/in.h>
+#include <time.h>
 
 #include <ctype.h>
 #include <errno.h>
@@ -590,6 +590,19 @@ fetch_socks5_getenv(char **host, int *port)
 	return (2);
 }
 
+
+/*
+ * Return current time in milliseconds since an arbitrary epoch.
+ */
+typedef unsigned long mstime_t;
+static mstime_t
+mstime_mono(void)
+{
+	struct timespec ts;
+
+	(void)clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ((mstime_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+}
 
 /*
  * Establish a TCP connection to the specified port on the specified host.
@@ -1250,9 +1263,9 @@ int
 fetch_ssl(conn_t *conn, const struct url *URL, int verbose)
 {
 #ifdef WITH_SSL
-	struct timeval now, timeout, delta;
 	struct pollfd pfd;
-	int deltams, ret, ssl_err;
+	mstime_t now, deadline = 0, deltams;
+	int ret, ssl_err;
 	X509_NAME *name;
 	char *str;
 
@@ -1295,10 +1308,8 @@ fetch_ssl(conn_t *conn, const struct url *URL, int verbose)
 		return (-1);
 	}
 #endif
-	if (fetchTimeout > 0) {
-		gettimeofday(&timeout, NULL);
-		timeout.tv_sec += fetchTimeout;
-	}
+	if (fetchTimeout > 0)
+		deadline = mstime_mono() + fetchTimeout * 1000;
 	deltams = -1;
 	pfd.fd = conn->sd;
 	while ((ret = SSL_connect(conn->ssl)) == -1) {
@@ -1316,15 +1327,12 @@ fetch_ssl(conn_t *conn, const struct url *URL, int verbose)
 		}
 		/* check what's left of our timeout */
 		if (fetchTimeout > 0) {
-			gettimeofday(&now, NULL);
-			if (!timercmp(&timeout, &now, >)) {
+			if ((now = mstime_mono()) > deadline) {
 				errno = ETIMEDOUT;
 				fetch_syserr();
 				return (-1);
 			}
-			timersub(&timeout, &now, &delta);
-			deltams = delta.tv_sec * 1000 +
-			    delta.tv_usec / 1000;
+			deltams = deadline - now;
 		}
 		ret = poll(&pfd, 1, deltams);
 		if (ret == 0) {
@@ -1426,15 +1434,12 @@ fetch_socket_read(int sd, char *buf, size_t len)
 ssize_t
 fetch_read(conn_t *conn, char *buf, size_t len)
 {
-	struct timeval now, timeout, delta;
 	struct pollfd pfd;
 	ssize_t rlen;
-	int deltams;
+	mstime_t now, deadline = 0, deltams;
 
-	if (fetchTimeout > 0) {
-		gettimeofday(&timeout, NULL);
-		timeout.tv_sec += fetchTimeout;
-	}
+	if (fetchTimeout > 0)
+		deadline = mstime_mono() + fetchTimeout * 1000;
 
 	deltams = -1;
 	memset(&pfd, 0, sizeof pfd);
@@ -1475,15 +1480,12 @@ fetch_read(conn_t *conn, char *buf, size_t len)
 		}
 		// assert(rlen == FETCH_READ_WAIT);
 		if (fetchTimeout > 0) {
-			gettimeofday(&now, NULL);
-			if (!timercmp(&timeout, &now, >)) {
+			if ((now = mstime_mono()) > deadline) {
 				errno = ETIMEDOUT;
 				fetch_syserr();
 				return (-1);
 			}
-			timersub(&timeout, &now, &delta);
-			deltams = delta.tv_sec * 1000 +
-			    delta.tv_usec / 1000;
+			deltams = deadline - now;
 		}
 		errno = 0;
 		pfd.revents = 0;
@@ -1557,31 +1559,26 @@ fetch_getln(conn_t *conn)
 ssize_t
 fetch_write(conn_t *conn, const char *buf, size_t len)
 {
-	struct timeval now, timeout, delta;
 	struct pollfd pfd;
 	ssize_t wlen, total;
-	int deltams;
+	mstime_t now, deadline = 0, deltams;
 
 	memset(&pfd, 0, sizeof pfd);
 	if (fetchTimeout) {
 		pfd.fd = conn->sd;
 		pfd.events = POLLOUT | POLLERR;
-		gettimeofday(&timeout, NULL);
-		timeout.tv_sec += fetchTimeout;
+		deadline = mstime_mono() + fetchTimeout * 1000;
 	}
 
 	total = 0;
 	while (len) {
 		while (fetchTimeout && pfd.revents == 0) {
-			gettimeofday(&now, NULL);
-			if (!timercmp(&timeout, &now, >)) {
+			if ((now = mstime_mono()) > deadline) {
 				errno = ETIMEDOUT;
 				fetch_syserr();
 				return (-1);
 			}
-			timersub(&timeout, &now, &delta);
-			deltams = delta.tv_sec * 1000 +
-			    delta.tv_usec / 1000;
+			deltams = deadline - now;
 			errno = 0;
 			pfd.revents = 0;
 			if (poll(&pfd, 1, deltams) < 0) {
